@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Predicting Course-Taking Trends — Dashboard</title>
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --muted:#94a3b8; --accent:#60a5fa; --glass: rgba(255,255,255,0.03);
+      --radius:12px; font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    body{
+      margin:0; background:linear-gradient(180deg,#071029 0%, #071226 100%); color:#e6eef8;
+      min-height:100vh; padding:28px;
+    }
+    .wrap{max-width:1200px;margin:0 auto;display:grid;grid-template-columns:1fr 380px;gap:20px;}
+    header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px;}
+    h1{font-size:20px;margin:0;color:var(--accent);}
+    .sub{color:var(--muted);font-size:13px}
+    .card{background:var(--card);border-radius:var(--radius);padding:16px;box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    button, select, input[type="file"]{background:var(--glass);border:1px solid rgba(255,255,255,0.04);color:inherit;padding:8px 10px;border-radius:8px}
+    .table-wrap{overflow:auto;max-height:420px;margin-top:12px;border-radius:10px;background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent);padding:8px}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th, td{padding:8px;text-align:left;border-bottom:1px dashed rgba(255,255,255,0.02);color:#dbeafe}
+    th{position:sticky;top:0;background:transparent;color:var(--muted);font-weight:600}
+    .right-col{display:flex;flex-direction:column;gap:16px}
+    .chart-box{height:220px}
+    .section-title{font-weight:700;color:#dbeafe;margin-bottom:8px}
+    .small{font-size:13px;color:var(--muted)}
+    pre.code{background:#061220;padding:12px;border-radius:8px;overflow:auto;color:#cbd5e1}
+    footer{grid-column:1/-1;margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+    @media (max-width:980px){.wrap{grid-template-columns:1fr;}.right-col{order:3}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Predicting Course-Taking Trends</h1>
+        <div class="sub">Interactive dashboard — preview dataset, explore trends, and connect to ML backend</div>
+      </div>
+
+      <div style="text-align:right">
+        <div class="sub">Project: Student course-trend prediction</div>
+        <div class="small" style="margin-top:6px">Dataset embedded for demo. Replace/upload CSV to use your own.</div>
+      </div>
+    </header>
+
+    <!-- LEFT: Main content -->
+    <main class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div class="section-title">Dataset & Controls</div>
+          <div class="small">Preview the sample dataset, filter and download a CSV for experiments.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="fileInput" type="file" accept=".csv"/>
+          <button id="downloadCsvBtn">Download CSV</button>
+          <button id="resetBtn">Reset</button>
+        </div>
+      </div>
+
+      <div class="controls" style="margin-top:12px">
+        <label class="small">Major:
+          <select id="majorFilter">
+            <option value="">All</option>
+          </select>
+        </label>
+
+        <label class="small">Year:
+          <select id="yearFilter">
+            <option value="">All</option>
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+          </select>
+        </label>
+
+        <label class="small">Min GPA:
+          <select id="gpaFilter">
+            <option value="">Any</option>
+            <option value="3.0">3.0+</option>
+            <option value="3.4">3.4+</option>
+            <option value="3.7">3.7+</option>
+          </select>
+        </label>
+
+        <div style="margin-left:auto" class="small">Rows: <span id="rowCount">0</span></div>
+      </div>
+
+      <div class="table-wrap" id="tableWrap">
+        <table id="dataTable">
+          <thead>
+            <tr id="tableHead"></tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+
+      <div style="margin-top:12px">
+        <div class="section-title">How to connect a Python backend (example)</div>
+        <div class="small">Your Python backend should expose endpoints to accept CSVs / train models / return predictions. Example fetch to call a training endpoint:</div>
+        <pre class="code">
+fetch('/api/train', {
+  method: 'POST',
+  headers: {'Content-Type':'application/json'},
+  body: JSON.stringify({ dataset_csv: csvText })
+})
+.then(r=>r.json()).then(res=>console.log('training result', res));
+        </pre>
+        <div class="small">Replace <code>/api/train</code> with your Flask/FastAPI endpoint. See server notes at the bottom.</div>
+      </div>
+    </main>
+
+    <!-- RIGHT: Visualizations -->
+    <aside class="right-col">
+      <div class="card">
+        <div class="section-title">Major distribution</div>
+        <div class="chart-box"><canvas id="majorsChart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Next-course trends (top)</div>
+        <div class="chart-box"><canvas id="trendChart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">GPA distribution</div>
+        <div class="chart-box"><canvas id="gpaChart"></canvas></div>
+      </div>
+    </aside>
+
+    <footer class="card" style="margin-top:10px">
+      <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <div>
+          <strong>Notes:</strong>
+          <span class="small">This page uses an embedded sample dataset for demonstration. To run ML training, host a Python backend (Flask/FastAPI) with endpoints to accept CSVs and return training/prediction outputs.</span>
+        </div>
+        <div class="small">Made for "Predicting Course Taking Trends Among Students".</div>
+      </div>
+    </footer>
+  </div>
+
+<script>
+/* ====== Embedded CSV (sample dataset) ======
+   Replace this string or upload your own CSV using the file input.
+   Columns expected: Student_ID,Major,Year_of_Study,GPA,Interest_Area,Past_Courses_Taken,Next_Course_Trend
+================================================= */
+const embeddedCSV = `Student_ID,Major,Year_of_Study,GPA,Interest_Area,Past_Courses_Taken,Next_Course_Trend
+S001,Computer Science,1,3.6,Data Science,6,Machine Learning
+S002,Business Admin,2,3.2,Finance,12,Marketing Analytics
+S003,Psychology,3,3.8,Behavioral Science,20,Data Visualization
+S004,Computer Science,4,3.5,AI,28,Deep Learning
+S005,Electrical Engg,2,3.0,Robotics,14,Embedded Systems
+S006,Information Tech,3,3.3,Cybersecurity,18,Network Security
+S007,Mathematics,1,3.9,Statistics,8,Data Science
+S008,Business Admin,4,2.9,Entrepreneurship,26,Business Strategy
+S009,Computer Science,2,3.7,Machine Learning,10,Deep Learning
+S010,Data Analytics,3,3.4,Data Science,19,Cloud Computing
+S011,Psychology,1,3.1,Human Behavior,6,Cognitive Science
+S012,Computer Science,4,3.8,AI,30,NLP
+S013,Business Admin,3,3.5,Finance,21,Business Analytics
+S014,Electrical Engg,2,3.2,IoT,13,Control Systems
+S015,Information Tech,1,3.6,Web Dev,5,Mobile Apps
+S016,Mathematics,3,3.9,Data Analysis,22,Predictive Modeling
+S017,Computer Science,2,3.0,Software Engg,11,Cloud Systems
+S018,Business Admin,4,2.8,Marketing,25,Consumer Behavior
+S019,Computer Science,1,3.7,Data Science,7,ML Fundamentals
+S020,Electrical Engg,3,3.4,AI,18,Robotics
+S021,Information Tech,2,3.1,Databases,10,Cloud Computing
+S022,Mathematics,4,3.8,Probability,29,Data Visualization
+S023,Business Admin,3,3.0,Supply Chain,20,Operations Analytics
+S024,Computer Science,1,3.5,Game Dev,5,AR/VR Systems
+S025,Electrical Engg,4,3.6,Control Systems,27,Embedded AI
+S026,Information Tech,3,3.2,Cybersecurity,19,Ethical Hacking
+S027,Mathematics,2,3.7,Statistics,12,Data Science
+S028,Business Admin,4,3.3,Finance,26,Business Forecasting
+S029,Computer Science,3,3.8,ML,23,Deep Learning
+S030,Electrical Engg,1,3.0,Robotics,6,IoT Basics
+S031,Information Tech,2,3.4,Web Dev,9,Cloud Systems
+S032,Mathematics,4,3.9,AI,30,Predictive Modeling
+S033,Business Admin,1,3.1,Marketing,5,Marketing Analytics
+S034,Computer Science,2,3.6,AI,11,Deep Learning
+S035,Electrical Engg,3,3.5,IoT,18,Smart Devices
+S036,Information Tech,4,3.3,Data Science,28,Cloud Security
+S037,Mathematics,2,3.8,Statistics,13,Machine Learning
+S038,Business Admin,3,3.2,Economics,21,Business Forecasting
+S039,Computer Science,4,3.9,Data Science,30,Advanced ML
+S040,Electrical Engg,1,3.1,Circuits,5,Embedded Systems
+S041,Information Tech,3,3.5,AI,20,Cloud AI
+S042,Mathematics,1,3.7,Data Analytics,6,Intro to ML
+S043,Business Admin,2,3.0,Finance,12,Accounting Systems
+S044,Computer Science,3,3.8,NLP,22,Deep Learning
+S045,Electrical Engg,4,3.6,Robotics,29,Control AI
+S046,Information Tech,2,3.4,Databases,10,Big Data Systems
+S047,Mathematics,3,3.9,Probability,24,Predictive Analytics
+S048,Business Admin,4,3.1,Marketing,27,Digital Strategy
+S049,Computer Science,1,3.5,AI,6,Machine Learning
+S050,Electrical Engg,3,3.3,IoT,17,Robotics
+`;
+
+/* ====== CSV parsing utility ====== */
+function parseCSV(text){
+  const lines = text.trim().split(/\r?\n/);
+  const headers = lines.shift().split(',').map(h=>h.trim());
+  const rows = lines.map(line=>{
+    // naive split that works for this dataset (no quoted commas)
+    const cols = line.split(',').map(c=>c.trim());
+    const obj = {};
+    headers.forEach((h,i)=> obj[h] = cols[i] !== undefined ? cols[i] : '');
+    return obj;
+  });
+  return { headers, rows };
+}
+
+/* ====== DOM elements ====== */
+const tableHead = document.getElementById('tableHead');
+const tableBody = document.getElementById('tableBody');
+const rowCount = document.getElementById('rowCount');
+const majorFilter = document.getElementById('majorFilter');
+const yearFilter = document.getElementById('yearFilter');
+const gpaFilter = document.getElementById('gpaFilter');
+const fileInput = document.getElementById('fileInput');
+const downloadCsvBtn = document.getElementById('downloadCsvBtn');
+const resetBtn = document.getElementById('resetBtn');
+
+let dataset = parseCSV(embeddedCSV); // current data object
+let originalRows = dataset.rows.slice();
+
+/* ====== populate filters, table, charts ====== */
+function populateTable(dataObj){
+  const { headers, rows } = dataObj;
+  tableHead.innerHTML = '';
+  headers.forEach(h=>{
+    const th = document.createElement('th');
+    th.textContent = h;
+    tableHead.appendChild(th);
+  });
+
+  tableBody.innerHTML = '';
+  rows.forEach(r=>{
+    const tr = document.createElement('tr');
+    headers.forEach(h=>{
+      const td = document.createElement('td');
+      td.textContent = r[h];
+      tr.appendChild(td);
+    });
+    tableBody.appendChild(tr);
+  });
+  rowCount.textContent = rows.length;
+}
+
+function populateMajorFilter(rows){
+  const majors = Array.from(new Set(rows.map(r=>r.Major))).sort();
+  majorFilter.innerHTML = '<option value="">All</option>';
+  majors.forEach(m=>{
+    const o = document.createElement('option'); o.value = m; o.textContent = m;
+    majorFilter.appendChild(o);
+  });
+}
+
+/* ====== chart utilities ====== */
+let majorsChart, trendChart, gpaChart;
+function redrawCharts(rows){
+  // majors counts
+  const majorsCount = {};
+  const trendCount = {};
+  const gpaBuckets = {}; // bucket by 0.2 increments for histogram labels
+  rows.forEach(r=>{
+    majorsCount[r.Major] = (majorsCount[r.Major]||0)+1;
+    trendCount[r.Next_Course_Trend] = (trendCount[r.Next_Course_Trend]||0)+1;
+    const g = parseFloat(r.GPA) || 0;
+    const bucket = Math.floor(g*5)/5; // 0.2 bins
+    const label = bucket.toFixed(1)+'-'+(bucket+0.2).toFixed(1);
+    gpaBuckets[label] = (gpaBuckets[label]||0)+1;
+  });
+
+  // majorsChart
+  const majorsLabels = Object.keys(majorsCount);
+  const majorsData = majorsLabels.map(l=>majorsCount[l]);
+  if(majorsChart) majorsChart.destroy();
+  majorsChart = new Chart(document.getElementById('majorsChart'), {
+    type: 'bar',
+    data: { labels: majorsLabels, datasets: [{ label:'Students', data:majorsData }] },
+    options: { responsive:true, plugins:{legend:{display:false}} }
+  });
+
+  // trend chart (top 8)
+  const trendEntries = Object.entries(trendCount).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const trendLabels = trendEntries.map(t=>t[0]);
+  const trendData = trendEntries.map(t=>t[1]);
+  if(trendChart) trendChart.destroy();
+  trendChart = new Chart(document.getElementById('trendChart'), {
+    type: 'pie',
+    data: { labels: trendLabels, datasets: [{ label:'Trends', data:trendData }] },
+    options: { responsive:true, plugins:{legend:{position:'bottom'}} }
+  });
+
+  // gpa chart
+  const gpaLabels = Object.keys(gpaBuckets).sort((a,b)=>{
+    // sort by numeric start of bucket
+    return parseFloat(a.split('-')[0]) - parseFloat(b.split('-')[0]);
+  });
+  const gpaData = gpaLabels.map(l=>gpaBuckets[l]);
+  if(gpaChart) gpaChart.destroy();
+  gpaChart = new Chart(document.getElementById('gpaChart'), {
+    type: 'line',
+    data: { labels: gpaLabels, datasets:[{ label:'Students count', data:gpaData, fill:true, tension:0.3 }]},
+    options:{responsive:true, plugins:{legend:{display:false}}}
+  });
+}
+
+/* ====== Filtering logic ====== */
+function applyFilters(){
+  const majorVal = majorFilter.value;
+  const yearVal = yearFilter.value;
+  const gpaMin = gpaFilter.value ? parseFloat(gpaFilter.value) : null;
+  const filtered = originalRows.filter(r=>{
+    if(majorVal && r.Major !== majorVal) return false;
+    if(yearVal && String(r.Year_of_Study) !== yearVal) return false;
+    if(gpaMin !== null && parseFloat(r.GPA) < gpaMin) return false;
+    return true;
+  });
+  dataset.rows = filtered;
+  populateTable(dataset);
+  redrawCharts(filtered);
+}
+
+/* ====== CSV download ====== */
+function rowsToCSV(rows, headers){
+  const esc = s => typeof s === 'string' && s.includes(',') ? `"${s.replace(/"/g,'""')}"` : s;
+  const lines = [headers.join(',')];
+  rows.forEach(r=>{
+    const row = headers.map(h => esc(r[h] ?? '')).join(',');
+    lines.push(row);
+  });
+  return lines.join('\n');
+}
+downloadCsvBtn.addEventListener('click', ()=>{
+  const csv = rowsToCSV(dataset.rows, dataset.headers);
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'course_trends_dataset.csv'; document.body.appendChild(a); a.click();
+  a.remove(); URL.revokeObjectURL(url);
+});
+
+/* ====== File upload (CSV) ====== */
+fileInput.addEventListener('change', (e)=>{
+  const f = e.target.files[0];
+  if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try{
+      const txt = ev.target.result;
+      const parsed = parseCSV(txt);
+      dataset = parsed;
+      originalRows = parsed.rows.slice();
+      populateMajorFilter(originalRows);
+      populateTable(dataset);
+      redrawCharts(originalRows);
+      applyFilters(); // apply current UI filters
+    } catch(err){ alert('Failed to parse CSV: ' + err); }
+  };
+  reader.readAsText(f);
+});
+
+/* ====== Reset ====== */
+resetBtn.addEventListener('click', ()=>{
+  dataset = parseCSV(embeddedCSV);
+  originalRows = dataset.rows.slice();
+  populateMajorFilter(originalRows);
+  populateTable(dataset);
+  redrawCharts(originalRows);
+  majorFilter.value = ''; yearFilter.value = ''; gpaFilter.value = '';
+});
+
+/* ====== Filter event listeners ====== */
+majorFilter.addEventListener('change', applyFilters);
+yearFilter.addEventListener('change', applyFilters);
+gpaFilter.addEventListener('change', applyFilters);
+
+/* ====== Initial render ====== */
+(function init(){
+  // initial dataset
+  originalRows = parseCSV(embeddedCSV).rows.slice();
+  dataset = parseCSV(embeddedCSV);
+  populateMajorFilter(originalRows);
+  populateTable(dataset);
+  redrawCharts(originalRows);
+})();
+</script>
+</body>
+</html>
